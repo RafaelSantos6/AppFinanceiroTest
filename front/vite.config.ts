@@ -16,7 +16,7 @@ export default defineConfig(({ mode }) => ({
     fs: {
       // Restringe estritamente a leitura de arquivos ao diretório do frontend e bloqueia arquivos sensíveis
       strict: true,
-      allow: [path.resolve(__dirname)],
+      allow: [path.resolve(import.meta.dirname)],
       deny: [
         ".env",
         ".env.*",
@@ -39,7 +39,7 @@ export default defineConfig(({ mode }) => ({
   plugins: [react()],
   resolve: {
     alias: {
-      "@": path.resolve(__dirname, "./src"),
+      "@": path.resolve(import.meta.dirname, "./src"),
     },
   },
 }));
