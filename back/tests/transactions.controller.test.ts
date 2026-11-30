@@ -1,14 +1,26 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { getTransactions, createTransaction, updateTransaction, deleteTransaction } from "../src/controllers/transactions.controller";
+import {
+  getTransactions,
+  createTransaction,
+  updateTransaction,
+  deleteTransaction,
+  downloadTransactionReceipt,
+  downloadReceiptByFilename,
+} from "../src/controllers/transactions.controller";
+import { generateSecureReceiptFilename, uploadDir } from "../src/middlewares/upload";
 import { prismaMock } from "./helpers";
 import { AuthenticatedRequest } from "../src/middlewares/auth";
 import { Response } from "express";
-
+import fs from "fs";
+import path from "path";
 
 const mockRes = () => {
   const res: Partial<Response> = {};
   res.status = vi.fn().mockReturnValue(res);
   res.json = vi.fn().mockReturnValue(res);
+  res.setHeader = vi.fn().mockReturnValue(res);
+  res.send = vi.fn().mockReturnValue(res);
+  res.download = vi.fn().mockReturnValue(res);
   return res as Response;
 };
 
@@ -187,6 +199,105 @@ describe("Transactions Controller", () => {
       prismaMock.$transaction.mockRejectedValueOnce(new Error("Error"));
       await deleteTransaction(req, res);
       expect(res.status).toHaveBeenCalledWith(500);
+    });
+  });
+
+  describe("upload & downloadTransactionReceipt security", () => {
+    it("should generate unpredictable UUID-based filenames without Math.random", () => {
+      const fileA = generateSecureReceiptFilename("meu-cupom.pdf", "application/pdf");
+      const fileB = generateSecureReceiptFilename("meu-cupom.pdf", "application/pdf");
+
+      expect(fileA).toMatch(/^cupom-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.pdf$/i);
+      expect(fileA).not.toBe(fileB);
+    });
+
+    it("should block unauthorized user from downloading another user's receipt (403 Anti-IDOR)", async () => {
+      const req = {
+        userId: "attacker-user",
+        params: { id: "tx-victim" },
+      } as unknown as AuthenticatedRequest;
+      const res = mockRes();
+
+      prismaMock.transaction.findUnique.mockResolvedValue({
+        id: "tx-victim",
+        userId: "victim-user",
+        receiptUrl: "/uploads/cupom-123.pdf",
+        receiptName: "nota.pdf",
+        user: { id: "victim-user", parentId: null },
+      });
+
+      await downloadTransactionReceipt(req, res);
+
+      expect(res.status).toHaveBeenCalledWith(403);
+      expect(res.json).toHaveBeenCalledWith({ message: "Acesso negado a este comprovante." });
+      expect(res.download).not.toHaveBeenCalled();
+    });
+
+    it("should allow owner to download their own receipt", async () => {
+      const tempFile = path.join(uploadDir, "cupom-test-owner.pdf");
+      fs.writeFileSync(tempFile, "PDF_CONTENT");
+
+      try {
+        const req = {
+          userId: "owner-user",
+          params: { id: "tx-1" },
+        } as unknown as AuthenticatedRequest;
+        const res = mockRes();
+
+        prismaMock.transaction.findUnique.mockResolvedValue({
+          id: "tx-1",
+          userId: "owner-user",
+          receiptUrl: "/uploads/cupom-test-owner.pdf",
+          receiptName: "nota-fiscal.pdf",
+          user: { id: "owner-user", parentId: null },
+        });
+
+        await downloadTransactionReceipt(req, res);
+
+        expect(res.download).toHaveBeenCalledWith(tempFile, "nota-fiscal.pdf");
+      } finally {
+        if (fs.existsSync(tempFile)) fs.unlinkSync(tempFile);
+      }
+    });
+
+    it("should allow parent account to download child's receipt", async () => {
+      const tempFile = path.join(uploadDir, "cupom-test-child.png");
+      fs.writeFileSync(tempFile, "PNG_CONTENT");
+
+      try {
+        const req = {
+          userId: "parent-1",
+          params: { id: "tx-child" },
+        } as unknown as AuthenticatedRequest;
+        const res = mockRes();
+
+        prismaMock.transaction.findUnique.mockResolvedValue({
+          id: "tx-child",
+          userId: "child-1",
+          receiptUrl: "/uploads/cupom-test-child.png",
+          receiptName: "lanche.png",
+          user: { id: "child-1", parentId: "parent-1" },
+        });
+
+        await downloadTransactionReceipt(req, res);
+
+        expect(res.download).toHaveBeenCalledWith(tempFile, "lanche.png");
+      } finally {
+        if (fs.existsSync(tempFile)) fs.unlinkSync(tempFile);
+      }
+    });
+
+    it("should reject path traversal attempts on downloadReceiptByFilename (400)", async () => {
+      const req = {
+        userId: "user-1",
+        params: { filename: "../.env" },
+      } as unknown as AuthenticatedRequest;
+      const res = mockRes();
+
+      await downloadReceiptByFilename(req, res);
+
+      expect(res.status).toHaveBeenCalledWith(400);
+      expect(res.download).not.toHaveBeenCalled();
     });
   });
 });

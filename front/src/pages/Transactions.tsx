@@ -1,6 +1,7 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { useFinance } from "@/contexts/FinanceContext";
 import { formatCurrency, Transaction } from "@/lib/mock-data";
+import { api } from "@/lib/api";
 import { TransactionForm } from "@/components/TransactionForm";
 import { MonthYearSelector } from "@/components/MonthYearSelector";
 import { Search, Filter, Pencil, Trash2, X, Plus, Repeat, Paperclip, Download } from "lucide-react";
@@ -49,6 +50,46 @@ export default function Transactions() {
   const [editingTx, setEditingTx] = useState<Transaction | null>(null);
   const [deletingTx, setDeletingTx] = useState<Transaction | null>(null);
   const [viewingReceiptTx, setViewingReceiptTx] = useState<TransactionWithReceipt | null>(null);
+  const [authorizedReceiptUrl, setAuthorizedReceiptUrl] = useState<string | null>(null);
+
+  useEffect(() => {
+    let activeObjectUrl: string | null = null;
+    let cancelled = false;
+
+    async function loadProtectedReceipt() {
+      if (!viewingReceiptTx || !viewingReceiptTx.receiptUrl) {
+        setAuthorizedReceiptUrl(null);
+        return;
+      }
+
+      const rawReceipt = viewingReceiptTx.receiptUrl;
+      if (rawReceipt.startsWith("data:") || rawReceipt.startsWith("blob:")) {
+        setAuthorizedReceiptUrl(rawReceipt);
+        return;
+      }
+
+      try {
+        const blob = await api.downloadTransactionReceipt(viewingReceiptTx.id);
+        if (!cancelled && typeof URL.createObjectURL === "function") {
+          activeObjectUrl = URL.createObjectURL(blob);
+          setAuthorizedReceiptUrl(activeObjectUrl);
+        }
+      } catch {
+        if (!cancelled) {
+          setAuthorizedReceiptUrl(resolveReceiptHref(rawReceipt));
+        }
+      }
+    }
+
+    loadProtectedReceipt();
+
+    return () => {
+      cancelled = true;
+      if (activeObjectUrl && typeof URL.revokeObjectURL === "function") {
+        URL.revokeObjectURL(activeObjectUrl);
+      }
+    };
+  }, [viewingReceiptTx]);
 
   const filtered = (transactions as TransactionWithReceipt[])
     .filter((t) => {
@@ -287,7 +328,7 @@ export default function Transactions() {
                 </div>
                 <div className="flex items-center gap-2">
                   <a
-                    href={resolveReceiptHref(viewingReceiptTx.receiptUrl)}
+                    href={authorizedReceiptUrl || resolveReceiptHref(viewingReceiptTx.receiptUrl)}
                     download={viewingReceiptTx.receiptName || "cupom-fiscal"}
                     target="_blank"
                     rel="noopener noreferrer"
@@ -309,13 +350,13 @@ export default function Transactions() {
                 {viewingReceiptTx.receiptUrl.startsWith("data:application/pdf") ||
                 viewingReceiptTx.receiptUrl.toLowerCase().endsWith(".pdf") ? (
                   <iframe
-                    src={resolveReceiptHref(viewingReceiptTx.receiptUrl)}
+                    src={authorizedReceiptUrl || resolveReceiptHref(viewingReceiptTx.receiptUrl)}
                     title={viewingReceiptTx.receiptName || "Cupom PDF"}
                     className="w-full h-[65vh] rounded border-0"
                   />
                 ) : (
                   <img
-                    src={resolveReceiptHref(viewingReceiptTx.receiptUrl)}
+                    src={authorizedReceiptUrl || resolveReceiptHref(viewingReceiptTx.receiptUrl)}
                     alt={viewingReceiptTx.receiptName || "Cupom Fiscal"}
                     className="max-w-full max-h-[65vh] object-contain rounded"
                   />
