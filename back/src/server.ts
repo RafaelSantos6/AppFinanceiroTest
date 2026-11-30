@@ -9,7 +9,8 @@ import budgetsRoutes from "./routes/budgets.routes";
 import categoriesRoutes from "./routes/categories.routes";
 import goalsRoutes from "./routes/goals.routes";
 import parentalRoutes from "./routes/parental.routes";
-import path from 'path';
+import { authMiddleware } from "./middlewares/auth";
+import { downloadReceiptByFilename } from "./controllers/transactions.controller";
 
 const app = express();
 const PORT = process.env.PORT || 3333;
@@ -56,10 +57,11 @@ app.use("/api/categories", categoriesRoutes);
 app.use("/api/goals", goalsRoutes);
 app.use("/api/parental", parentalRoutes);
 
+// Download de uploads protegido por autenticação e verificação de propriedade (Anti-IDOR)
+app.get("/uploads/:filename", authMiddleware, downloadReceiptByFilename);
+
 app.listen(PORT, () => {
   console.log(`🚀 Servidor backend rodando com sucesso em http://localhost:${PORT}`);
   console.log(`📊 Banco de dados conectado via Prisma.`);
   console.log(`🔐 Rotas de autenticação disponíveis em http://localhost:${PORT}/api/auth`);
 });
-
-app.use('/uploads', express.static(path.resolve(__dirname, '..', 'uploads')));

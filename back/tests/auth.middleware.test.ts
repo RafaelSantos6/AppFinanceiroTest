@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { authMiddleware, AuthenticatedRequest } from "../src/middlewares/auth";
+import { authMiddleware, AuthenticatedRequest, getJwtSecret } from "../src/middlewares/auth";
 import { Response, NextFunction } from "express";
 import jwt from "jsonwebtoken";
 
@@ -51,5 +51,18 @@ describe("Auth Middleware", () => {
 
     expect(req.userId).toBe("u1");
     expect(next).toHaveBeenCalled();
+  });
+
+  it("should reject known compromised or example JWT_SECRET in non-test environments", () => {
+    const prevEnv = process.env.NODE_ENV;
+    const prevSecret = process.env.JWT_SECRET;
+    try {
+      process.env.NODE_ENV = "production";
+      process.env.JWT_SECRET = "FeijaoComFarinha";
+      expect(() => getJwtSecret()).toThrow(/comprometido/i);
+    } finally {
+      process.env.NODE_ENV = prevEnv;
+      process.env.JWT_SECRET = prevSecret;
+    }
   });
 });

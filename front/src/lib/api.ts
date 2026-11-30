@@ -139,6 +139,15 @@ export const api = {
     if (!res.ok) throw new Error("Erro ao remover transação");
   },
 
+  async downloadTransactionReceipt(id: string): Promise<Blob> {
+    const res = await fetch(`${API_BASE_URL}/transactions/${id}/receipt`, {
+      method: "GET",
+      headers: { ...getAuthHeader() },
+    });
+    if (!res.ok) throw new Error("Erro ao baixar comprovante");
+    return res.blob();
+  },
+
   // Accounts
   async getAccounts(): Promise<Account[]> {
     const res = await fetch(`${API_BASE_URL}/accounts`, {

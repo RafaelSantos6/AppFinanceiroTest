@@ -2,7 +2,9 @@ import { Response } from "express";
 import { AuthenticatedRequest } from "../middlewares/auth";
 import { prisma } from "../prisma";
 import { z } from "zod";
-import crypto from "crypto";
+import path from "path";
+import fs from "fs";
+import { uploadDir } from "../middlewares/upload";
 
 import { generateTransactions } from "../utils/financial";
 
@@ -228,5 +230,133 @@ export async function deleteTransaction(req: AuthenticatedRequest, res: Response
   } catch (error) {
     console.error("Erro ao deletar transação:", error);
     res.status(500).json({ message: "Erro ao deletar transação." });
+  }
+}
+
+export async function downloadTransactionReceipt(req: AuthenticatedRequest, res: Response): Promise<void> {
+  try {
+    const userId = req.userId!;
+    const { id } = req.params;
+
+    const transaction = await prisma.transaction.findUnique({
+      where: { id },
+      include: {
+        user: {
+          select: {
+            id: true,
+            parentId: true,
+          },
+        },
+      },
+    });
+
+    if (!transaction || !transaction.receiptUrl) {
+      res.status(404).json({ message: "Comprovante não encontrado." });
+      return;
+    }
+
+    // Controle rigoroso de autorização (Anti-IDOR):
+    // Apenas o próprio dono da transação ou o responsável legal (parentId) pode baixar o arquivo
+    const isOwner = transaction.userId === userId;
+    const isParentOfOwner = transaction.user?.parentId === userId;
+
+    if (!isOwner && !isParentOfOwner) {
+      res.status(403).json({ message: "Acesso negado a este comprovante." });
+      return;
+    }
+
+    if (transaction.receiptUrl.startsWith("data:")) {
+      const matches = transaction.receiptUrl.match(/^data:([a-zA-Z0-9/+.-]+);base64,(.+)$/);
+      if (!matches) {
+        res.status(400).json({ message: "Formato de comprovante inválido." });
+        return;
+      }
+      const mimeType = matches[1];
+      const buffer = Buffer.from(matches[2], "base64");
+      const safeDownloadName = path.basename(transaction.receiptName || "comprovante").replace(/["\r\n]/g, "");
+      res.setHeader("Content-Type", mimeType);
+      res.setHeader("Content-Disposition", `attachment; filename="${safeDownloadName}"`);
+      res.send(buffer);
+      return;
+    }
+
+    // Prevenção de Path Traversal: extrai apenas o basename e valida dentro do diretório de uploads
+    const filename = path.basename(transaction.receiptUrl);
+    const resolvedUploadDir = path.resolve(uploadDir);
+    const resolvedFilePath = path.resolve(resolvedUploadDir, filename);
+
+    if (
+      !resolvedFilePath.startsWith(resolvedUploadDir + path.sep) ||
+      !fs.existsSync(resolvedFilePath)
+    ) {
+      res.status(404).json({ message: "Arquivo de comprovante não encontrado no servidor." });
+      return;
+    }
+
+    const safeDownloadName = path.basename(transaction.receiptName || filename).replace(/["\r\n]/g, "");
+    res.download(resolvedFilePath, safeDownloadName);
+  } catch (error) {
+    console.error("Erro ao baixar comprovante:", error);
+    res.status(500).json({ message: "Erro ao baixar comprovante." });
+  }
+}
+
+export async function downloadReceiptByFilename(req: AuthenticatedRequest, res: Response): Promise<void> {
+  try {
+    const userId = req.userId!;
+    const rawFilename = req.params.filename || "";
+    const filename = path.basename(rawFilename);
+
+    if (!filename || filename !== rawFilename || filename.includes("..")) {
+      res.status(400).json({ message: "Nome de arquivo inválido." });
+      return;
+    }
+
+    const transaction = await prisma.transaction.findFirst({
+      where: {
+        OR: [
+          { receiptUrl: `/uploads/${filename}` },
+          { receiptUrl: `/api/transactions/receipt-file/${filename}` },
+        ],
+      },
+      include: {
+        user: {
+          select: {
+            id: true,
+            parentId: true,
+          },
+        },
+      },
+    });
+
+    if (!transaction) {
+      res.status(404).json({ message: "Comprovante não encontrado." });
+      return;
+    }
+
+    const isOwner = transaction.userId === userId;
+    const isParentOfOwner = transaction.user?.parentId === userId;
+
+    if (!isOwner && !isParentOfOwner) {
+      res.status(403).json({ message: "Acesso negado a este comprovante." });
+      return;
+    }
+
+    const resolvedUploadDir = path.resolve(uploadDir);
+    const resolvedFilePath = path.resolve(resolvedUploadDir, filename);
+
+    if (
+      !resolvedFilePath.startsWith(resolvedUploadDir + path.sep) ||
+      !fs.existsSync(resolvedFilePath)
+    ) {
+      res.status(404).json({ message: "Arquivo de comprovante não encontrado no servidor." });
+      return;
+    }
+
+    const safeDownloadName = path.basename(transaction.receiptName || filename).replace(/["\r\n]/g, "");
+    res.download(resolvedFilePath, safeDownloadName);
+  } catch (error) {
+    console.error("Erro ao baixar arquivo de comprovante:", error);
+    res.status(500).json({ message: "Erro ao baixar comprovante." });
   }
 }

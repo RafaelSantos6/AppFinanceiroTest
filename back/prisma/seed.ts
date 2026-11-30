@@ -24,7 +24,7 @@ async function main() {
   }
   console.log("Limpeza de duplicadas concluída.");
 
-  const adminEmail = process.env.SEED_ADMIN_EMAIL || "admin@bolsocerto.com.br";
+  const adminEmail = process.env.SEED_ADMIN_EMAIL || "admin@exemplo.invalid";
   const seedPassword = process.env.SEED_ADMIN_PASSWORD || crypto.randomBytes(12).toString("hex");
   const hashedPassword = await bcrypt.hash(seedPassword, 10);
 
@@ -39,10 +39,10 @@ async function main() {
     });
   }
 
-  // Cria usuário de teste com dados iniciais
+  // Cria usuário de teste com dados iniciais estritamente fictícios
   const user = await prisma.user.create({
     data: {
-      name: "Rafael Ricetti",
+      name: "Usuário Demonstração",
       email: adminEmail,
       password: hashedPassword,
       accounts: {
