@@ -9,7 +9,10 @@ import budgetsRoutes from "./routes/budgets.routes";
 import categoriesRoutes from "./routes/categories.routes";
 import goalsRoutes from "./routes/goals.routes";
 import parentalRoutes from "./routes/parental.routes";
-import { authMiddleware } from "./middlewares/auth";
+import {
+  authMiddleware,
+  rejectSensitiveUrlParamsMiddleware,
+} from "./middlewares/auth";
 import { downloadReceiptByFilename } from "./controllers/transactions.controller";
 
 const app = express();
@@ -17,7 +20,6 @@ const PORT = process.env.PORT || 3333;
 
 // Oculta o cabeçalho X-Powered-By para evitar fingerprinting da stack
 app.disable("x-powered-by");
-
 
 // Headers de segurança HTTP (mitigação de XSS, Clickjacking e MIME-Sniffing)
 app.use((_req, res, next) => {
@@ -29,15 +31,36 @@ app.use((_req, res, next) => {
   next();
 });
 
-// Configuração de CORS e limite de tamanho do payload JSON
+const allowedOrigins = process.env.CORS_ORIGIN
+  ? process.env.CORS_ORIGIN.split(",")
+      .map((o) => o.trim())
+      .filter(Boolean)
+  : [
+      "http://localhost:8080",
+      "http://127.0.0.1:8080",
+      "http://localhost:5173",
+      "http://127.0.0.1:5173",
+    ];
+
+// Configuração de CORS compatível com cookies HttpOnly (credentials: true) e limite de tamanho JSON
 app.use(
   cors({
-    origin: process.env.CORS_ORIGIN || "*",
+    origin: (origin, callback) => {
+      if (!origin || allowedOrigins.includes("*") || allowedOrigins.includes(origin)) {
+        callback(null, true);
+        return;
+      }
+      callback(new Error("Origem não permitida pelo CORS."));
+    },
+    credentials: true,
     methods: ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
     allowedHeaders: ["Content-Type", "Authorization"],
   })
 );
 app.use(express.json({ limit: "50kb" }));
+
+// Bloqueia o envio de credenciais, senhas ou tokens via parâmetros de URL em qualquer rota
+app.use(rejectSensitiveUrlParamsMiddleware);
 
 // Rota de verificação do status da API
 app.get("/api/health", (_req, res) => {

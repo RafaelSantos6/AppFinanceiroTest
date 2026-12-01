@@ -3,7 +3,12 @@ import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import { z } from "zod";
 import { prisma } from "../prisma";
-import { AuthenticatedRequest, getJwtSecret } from "../middlewares/auth";
+import {
+  AuthenticatedRequest,
+  clearSessionCookie,
+  getJwtSecret,
+  setSessionCookie,
+} from "../middlewares/auth";
 
 const registerSchema = z.object({
   name: z.string().min(2, "Nome deve ter pelo menos 2 caracteres"),
@@ -87,8 +92,9 @@ export async function register(req: Request, res: Response): Promise<void> {
       skipDuplicates: true,
     });
 
-    // Gera token JWT válido por 7 dias
-    const token = jwt.sign({ userId: user.id }, getJwtSecret(), { expiresIn: "7d" });
+    // Gera token JWT de sessão com expiração reduzida (24h) e envia via cookie HttpOnly
+    const token = jwt.sign({ userId: user.id }, getJwtSecret(), { expiresIn: "24h" });
+    setSessionCookie(res, token);
 
     res.status(201).json({
       user,
@@ -131,8 +137,9 @@ export async function login(req: Request, res: Response): Promise<void> {
       return;
     }
 
-    // Gera token JWT
-    const token = jwt.sign({ userId: user.id }, getJwtSecret(), { expiresIn: "7d" });
+    // Gera token JWT de sessão (24h) e armazena em cookie HttpOnly seguro
+    const token = jwt.sign({ userId: user.id }, getJwtSecret(), { expiresIn: "24h" });
+    setSessionCookie(res, token);
 
     const userPayload: Record<string, unknown> = {
       id: user.id,
@@ -181,9 +188,17 @@ export async function me(req: AuthenticatedRequest, res: Response): Promise<void
       return;
     }
 
+    if (typeof res.setHeader === "function") {
+      res.setHeader("Cache-Control", "no-store");
+    }
     res.json({ user });
   } catch (error) {
     console.error("Erro ao obter dados do usuário:", error);
     res.status(500).json({ message: "Erro ao carregar dados do usuário." });
   }
+}
+
+export async function logout(_req: Request, res: Response): Promise<void> {
+  clearSessionCookie(res);
+  res.json({ message: "Sessão encerrada com sucesso." });
 }

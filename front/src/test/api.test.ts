@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { api } from "@/lib/api";
+import { clearAllSessionData, setSessionToken } from "@/lib/session";
 
 // Configura o mock global do fetch
 global.fetch = vi.fn();
@@ -8,6 +9,8 @@ describe("API Client", () => {
   beforeEach(() => {
     vi.resetAllMocks();
     localStorage.clear();
+    sessionStorage.clear();
+    clearAllSessionData();
   });
 
   describe("checkHealth", () => {
@@ -67,10 +70,10 @@ describe("API Client", () => {
 
   describe("authenticated requests", () => {
     beforeEach(() => {
-      localStorage.setItem("ledger_auth_token", "test-token");
+      setSessionToken("test-token");
     });
 
-    it("getTransactions should fetch with auth header", async () => {
+    it("getTransactions should fetch with in-memory auth header and credentials include", async () => {
       const mockTxs = [{ id: "tx1", amount: 100 }];
       (global.fetch as any).mockResolvedValueOnce({
         ok: true,
@@ -82,7 +85,26 @@ describe("API Client", () => {
       expect(global.fetch).toHaveBeenCalledWith(
         expect.stringContaining("/transactions"),
         expect.objectContaining({
+          credentials: "include",
           headers: { Authorization: "Bearer test-token" },
+        })
+      );
+    });
+
+    it("should ignore tokens placed in localStorage", async () => {
+      setSessionToken(null);
+      localStorage.setItem("ledger_auth_token", "forged-localstorage-token");
+      (global.fetch as any).mockResolvedValueOnce({
+        ok: true,
+        json: async () => [],
+      });
+
+      await api.getTransactions();
+      expect(global.fetch).toHaveBeenCalledWith(
+        expect.any(String),
+        expect.objectContaining({
+          credentials: "include",
+          headers: {},
         })
       );
     });
@@ -98,7 +120,7 @@ describe("API Client", () => {
     });
 
     it("should not use auth header for demo tokens", async () => {
-      localStorage.setItem("ledger_auth_token", "demo-token");
+      setSessionToken("demo-token");
       (global.fetch as any).mockResolvedValueOnce({
         ok: true,
         json: async () => [],
@@ -118,7 +140,7 @@ describe("API Client", () => {
 
   describe("generic CRUD methods", () => {
     beforeEach(() => {
-      localStorage.setItem("ledger_auth_token", "test-token");
+      setSessionToken("test-token");
       (global.fetch as any).mockResolvedValue({
         ok: true,
         json: async () => ({ success: true }),

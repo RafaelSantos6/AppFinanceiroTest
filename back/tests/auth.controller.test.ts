@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { register, login, me } from "../src/controllers/auth.controller";
+import { register, login, logout, me } from "../src/controllers/auth.controller";
 import { prismaMock } from "./helpers";
-import { AuthenticatedRequest } from "../src/middlewares/auth";
+import { AuthenticatedRequest, SESSION_COOKIE_NAME } from "../src/middlewares/auth";
 import { Response, Request } from "express";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
@@ -10,6 +10,9 @@ const mockRes = () => {
   const res: Partial<Response> = {};
   res.status = vi.fn().mockReturnValue(res);
   res.json = vi.fn().mockReturnValue(res);
+  res.cookie = vi.fn().mockReturnValue(res);
+  res.clearCookie = vi.fn().mockReturnValue(res);
+  res.setHeader = vi.fn().mockReturnValue(res);
   return res as Response;
 };
 
@@ -105,6 +108,14 @@ describe("Auth Controller", () => {
         user: { id: "1", email: "x@x.com", name: "Test", avatarUrl: null },
         token: "token123"
       });
+      expect(res.cookie).toHaveBeenCalledWith(
+        SESSION_COOKIE_NAME,
+        "token123",
+        expect.objectContaining({
+          httpOnly: true,
+          path: "/",
+        })
+      );
     });
 
     it("should handle error", async () => {
@@ -147,6 +158,22 @@ describe("Auth Controller", () => {
       prismaMock.user.findUnique.mockRejectedValueOnce(new Error("Error"));
       await me(req, res);
       expect(res.status).toHaveBeenCalledWith(500);
+    });
+  });
+
+  describe("logout", () => {
+    it("should clear HttpOnly session cookie on logout", async () => {
+      const req = {} as Request;
+      const res = mockRes();
+      await logout(req, res);
+      expect(res.clearCookie).toHaveBeenCalledWith(
+        SESSION_COOKIE_NAME,
+        expect.objectContaining({
+          httpOnly: true,
+          path: "/",
+        })
+      );
+      expect(res.json).toHaveBeenCalledWith({ message: "Sessão encerrada com sucesso." });
     });
   });
 });
