@@ -32,16 +32,6 @@ type TransactionWithReceipt = Transaction & {
   receiptName?: string | null;
 };
 
-const rawApiUrl = import.meta.env.VITE_API_URL || (import.meta.env.DEV ? "http://localhost:3333" : "https://appfinanceiro-api.onrender.com");
-const SERVER_BASE_URL = rawApiUrl.replace(/\/api$/, "");
-
-function resolveReceiptHref(url: string): string {
-  if (url.startsWith("data:") || url.startsWith("http://") || url.startsWith("https://")) {
-    return url;
-  }
-  return `${SERVER_BASE_URL}${url.startsWith("/") ? "" : "/"}${url}`;
-}
-
 export default function Transactions() {
   const { transactions, categories, deleteTransaction } = useFinance();
   const [search, setSearch] = useState("");
@@ -76,7 +66,7 @@ export default function Transactions() {
         }
       } catch {
         if (!cancelled) {
-          setAuthorizedReceiptUrl(resolveReceiptHref(rawReceipt));
+          setAuthorizedReceiptUrl(null);
         }
       }
     }
@@ -327,16 +317,18 @@ export default function Transactions() {
                   </p>
                 </div>
                 <div className="flex items-center gap-2">
-                  <a
-                    href={authorizedReceiptUrl || resolveReceiptHref(viewingReceiptTx.receiptUrl)}
-                    download={viewingReceiptTx.receiptName || "cupom-fiscal"}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1.5 text-xs font-medium bg-accent hover:bg-accent/80 px-3 py-1.5 rounded-lg transition-colors"
-                  >
-                    <Download className="w-3.5 h-3.5" />
-                    Baixar / Abrir
-                  </a>
+                  {authorizedReceiptUrl && (
+                    <a
+                      href={authorizedReceiptUrl}
+                      download={viewingReceiptTx.receiptName || "cupom-fiscal"}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 text-xs font-medium bg-accent hover:bg-accent/80 px-3 py-1.5 rounded-lg transition-colors"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      Baixar / Abrir
+                    </a>
+                  )}
                   <button
                     onClick={() => setViewingReceiptTx(null)}
                     className="w-8 h-8 rounded-lg bg-accent flex items-center justify-center text-muted-foreground hover:text-foreground transition-colors"
@@ -347,16 +339,18 @@ export default function Transactions() {
               </div>
 
               <div className="flex-1 overflow-auto bg-accent/40 rounded-lg flex items-center justify-center p-2 min-h-[300px]">
-                {viewingReceiptTx.receiptUrl.startsWith("data:application/pdf") ||
-                viewingReceiptTx.receiptUrl.toLowerCase().endsWith(".pdf") ? (
+                {!authorizedReceiptUrl ? (
+                  <p className="text-sm text-muted-foreground">Carregando comprovante protegido...</p>
+                ) : viewingReceiptTx.receiptUrl.startsWith("data:application/pdf") ||
+                  viewingReceiptTx.receiptUrl.toLowerCase().endsWith(".pdf") ? (
                   <iframe
-                    src={authorizedReceiptUrl || resolveReceiptHref(viewingReceiptTx.receiptUrl)}
+                    src={authorizedReceiptUrl}
                     title={viewingReceiptTx.receiptName || "Cupom PDF"}
                     className="w-full h-[65vh] rounded border-0"
                   />
                 ) : (
                   <img
-                    src={authorizedReceiptUrl || resolveReceiptHref(viewingReceiptTx.receiptUrl)}
+                    src={authorizedReceiptUrl}
                     alt={viewingReceiptTx.receiptName || "Cupom Fiscal"}
                     className="max-w-full max-h-[65vh] object-contain rounded"
                   />

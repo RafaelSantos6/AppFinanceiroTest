@@ -1,4 +1,6 @@
 import { Account, Budget, Transaction, Category, Goal } from "./mock-data";
+import { getSessionToken } from "./session";
+import { assertSafeRequestUrl } from "./url-security";
 
 export interface ChildAccountSummary {
   id: string;
@@ -50,16 +52,25 @@ const rawUrl = import.meta.env.VITE_API_URL || (import.meta.env.DEV ? "http://lo
 const API_BASE_URL = rawUrl.endsWith("/api") ? rawUrl : `${rawUrl}/api`;
 
 function getAuthHeader(): Record<string, string> {
-  const token = localStorage.getItem("ledger_auth_token");
+  const token = getSessionToken();
   if (token && !token.startsWith("demo-") && !token.startsWith("mock-")) {
     return { Authorization: `Bearer ${token}` };
   }
   return {};
 }
 
+function safeApiFetch(url: string, init?: RequestInit): Promise<Response> {
+  assertSafeRequestUrl(url);
+  return fetch(url, {
+    credentials: "include",
+    ...init,
+  });
+}
+
 export const api = {
   async checkHealth(): Promise<boolean> {
     try {
+      assertSafeRequestUrl(`${API_BASE_URL}/health`);
       const res = await fetch(`${API_BASE_URL}/health`, { method: "GET" });
       return res.ok;
     } catch {
@@ -69,7 +80,7 @@ export const api = {
 
   // Auth
   async login(email: string, password: string) {
-    const res = await fetch(`${API_BASE_URL}/auth/login`, {
+    const res = await safeApiFetch(`${API_BASE_URL}/auth/login`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ email, password }),
@@ -80,7 +91,7 @@ export const api = {
   },
 
   async register(name: string, email: string, password: string) {
-    const res = await fetch(`${API_BASE_URL}/auth/register`, {
+    const res = await safeApiFetch(`${API_BASE_URL}/auth/register`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ name, email, password }),
@@ -90,9 +101,24 @@ export const api = {
     return data;
   },
 
+  async logout(): Promise<void> {
+    await safeApiFetch(`${API_BASE_URL}/auth/logout`, {
+      method: "POST",
+    });
+  },
+
+  async getMe() {
+    const res = await safeApiFetch(`${API_BASE_URL}/auth/me`, {
+      method: "GET",
+      headers: { ...getAuthHeader() },
+    });
+    if (!res.ok) throw new Error("Sessão inválida");
+    return res.json();
+  },
+
   // Transactions
   async getTransactions(): Promise<Transaction[]> {
-    const res = await fetch(`${API_BASE_URL}/transactions`, {
+    const res = await safeApiFetch(`${API_BASE_URL}/transactions`, {
       headers: { ...getAuthHeader() },
     });
     if (!res.ok) throw new Error("Erro ao carregar transações");
@@ -101,7 +127,7 @@ export const api = {
 
   async createTransaction(tx: Omit<Transaction, "id"> | FormData): Promise<Transaction> {
     const isFormData = typeof FormData !== "undefined" && tx instanceof FormData;
-    const res = await fetch(`${API_BASE_URL}/transactions`, {
+    const res = await safeApiFetch(`${API_BASE_URL}/transactions`, {
       method: "POST",
       headers: {
         ...(!isFormData ? { "Content-Type": "application/json" } : {}),
@@ -115,7 +141,7 @@ export const api = {
 
   async updateTransaction(id: string, tx: Partial<Transaction> | FormData): Promise<Transaction> {
     const isFormData = typeof FormData !== "undefined" && tx instanceof FormData;
-    const res = await fetch(`${API_BASE_URL}/transactions/${id}`, {
+    const res = await safeApiFetch(`${API_BASE_URL}/transactions/${encodeURIComponent(id)}`, {
       method: "PUT",
       headers: {
         ...(!isFormData ? { "Content-Type": "application/json" } : {}),
@@ -128,11 +154,11 @@ export const api = {
   },
 
   async deleteTransaction(id: string, deleteAllFuture?: boolean): Promise<void> {
-    const url = new URL(`${API_BASE_URL}/transactions/${id}`);
+    const url = new URL(`${API_BASE_URL}/transactions/${encodeURIComponent(id)}`);
     if (deleteAllFuture) {
       url.searchParams.append("deleteAllFuture", "true");
     }
-    const res = await fetch(url.toString(), {
+    const res = await safeApiFetch(url.toString(), {
       method: "DELETE",
       headers: { ...getAuthHeader() },
     });
@@ -140,7 +166,7 @@ export const api = {
   },
 
   async downloadTransactionReceipt(id: string): Promise<Blob> {
-    const res = await fetch(`${API_BASE_URL}/transactions/${id}/receipt`, {
+    const res = await safeApiFetch(`${API_BASE_URL}/transactions/${encodeURIComponent(id)}/receipt`, {
       method: "GET",
       headers: { ...getAuthHeader() },
     });
@@ -150,7 +176,7 @@ export const api = {
 
   // Accounts
   async getAccounts(): Promise<Account[]> {
-    const res = await fetch(`${API_BASE_URL}/accounts`, {
+    const res = await safeApiFetch(`${API_BASE_URL}/accounts`, {
       headers: { ...getAuthHeader() },
     });
     if (!res.ok) throw new Error("Erro ao carregar contas");
@@ -158,7 +184,7 @@ export const api = {
   },
 
   async createAccount(acc: Omit<Account, "id">): Promise<Account> {
-    const res = await fetch(`${API_BASE_URL}/accounts`, {
+    const res = await safeApiFetch(`${API_BASE_URL}/accounts`, {
       method: "POST",
       headers: { "Content-Type": "application/json", ...getAuthHeader() },
       body: JSON.stringify(acc),
@@ -168,7 +194,7 @@ export const api = {
   },
 
   async updateAccount(id: string, acc: Partial<Account>): Promise<Account> {
-    const res = await fetch(`${API_BASE_URL}/accounts/${id}`, {
+    const res = await safeApiFetch(`${API_BASE_URL}/accounts/${encodeURIComponent(id)}`, {
       method: "PUT",
       headers: { "Content-Type": "application/json", ...getAuthHeader() },
       body: JSON.stringify(acc),
@@ -178,7 +204,7 @@ export const api = {
   },
 
   async deleteAccount(id: string): Promise<void> {
-    const res = await fetch(`${API_BASE_URL}/accounts/${id}`, {
+    const res = await safeApiFetch(`${API_BASE_URL}/accounts/${encodeURIComponent(id)}`, {
       method: "DELETE",
       headers: { ...getAuthHeader() },
     });
@@ -187,7 +213,7 @@ export const api = {
 
   // Budgets
   async getBudgets(): Promise<Budget[]> {
-    const res = await fetch(`${API_BASE_URL}/budgets`, {
+    const res = await safeApiFetch(`${API_BASE_URL}/budgets`, {
       headers: { ...getAuthHeader() },
     });
     if (!res.ok) throw new Error("Erro ao carregar orçamentos");
@@ -195,7 +221,7 @@ export const api = {
   },
 
   async createBudget(b: Omit<Budget, "id">): Promise<Budget> {
-    const res = await fetch(`${API_BASE_URL}/budgets`, {
+    const res = await safeApiFetch(`${API_BASE_URL}/budgets`, {
       method: "POST",
       headers: { "Content-Type": "application/json", ...getAuthHeader() },
       body: JSON.stringify(b),
@@ -205,7 +231,7 @@ export const api = {
   },
 
   async updateBudget(id: string, b: Partial<Budget>): Promise<Budget> {
-    const res = await fetch(`${API_BASE_URL}/budgets/${id}`, {
+    const res = await safeApiFetch(`${API_BASE_URL}/budgets/${encodeURIComponent(id)}`, {
       method: "PUT",
       headers: { "Content-Type": "application/json", ...getAuthHeader() },
       body: JSON.stringify(b),
@@ -215,7 +241,7 @@ export const api = {
   },
 
   async deleteBudget(id: string): Promise<void> {
-    const res = await fetch(`${API_BASE_URL}/budgets/${id}`, {
+    const res = await safeApiFetch(`${API_BASE_URL}/budgets/${encodeURIComponent(id)}`, {
       method: "DELETE",
       headers: { ...getAuthHeader() },
     });
@@ -224,7 +250,7 @@ export const api = {
 
   // Categories
   async getCategories(): Promise<Category[]> {
-    const res = await fetch(`${API_BASE_URL}/categories`, {
+    const res = await safeApiFetch(`${API_BASE_URL}/categories`, {
       headers: { ...getAuthHeader() },
     });
     if (!res.ok) throw new Error("Erro ao carregar categorias");
@@ -232,7 +258,7 @@ export const api = {
   },
 
   async createCategory(c: Omit<Category, "id">): Promise<Category> {
-    const res = await fetch(`${API_BASE_URL}/categories`, {
+    const res = await safeApiFetch(`${API_BASE_URL}/categories`, {
       method: "POST",
       headers: { "Content-Type": "application/json", ...getAuthHeader() },
       body: JSON.stringify(c),
@@ -242,7 +268,7 @@ export const api = {
   },
 
   async deleteCategory(id: string): Promise<void> {
-    const res = await fetch(`${API_BASE_URL}/categories/${id}`, {
+    const res = await safeApiFetch(`${API_BASE_URL}/categories/${encodeURIComponent(id)}`, {
       method: "DELETE",
       headers: { ...getAuthHeader() },
     });
@@ -251,7 +277,7 @@ export const api = {
 
   // Goals
   async getGoals(): Promise<Goal[]> {
-    const res = await fetch(`${API_BASE_URL}/goals`, {
+    const res = await safeApiFetch(`${API_BASE_URL}/goals`, {
       headers: { ...getAuthHeader() },
     });
     if (!res.ok) throw new Error("Erro ao carregar metas financeiras");
@@ -259,7 +285,7 @@ export const api = {
   },
 
   async createGoal(g: Omit<Goal, "id">): Promise<Goal> {
-    const res = await fetch(`${API_BASE_URL}/goals`, {
+    const res = await safeApiFetch(`${API_BASE_URL}/goals`, {
       method: "POST",
       headers: { "Content-Type": "application/json", ...getAuthHeader() },
       body: JSON.stringify(g),
@@ -269,7 +295,7 @@ export const api = {
   },
 
   async updateGoal(id: string, g: Partial<Goal>): Promise<Goal> {
-    const res = await fetch(`${API_BASE_URL}/goals/${id}`, {
+    const res = await safeApiFetch(`${API_BASE_URL}/goals/${encodeURIComponent(id)}`, {
       method: "PUT",
       headers: { "Content-Type": "application/json", ...getAuthHeader() },
       body: JSON.stringify(g),
@@ -279,7 +305,7 @@ export const api = {
   },
 
   async deleteGoal(id: string): Promise<void> {
-    const res = await fetch(`${API_BASE_URL}/goals/${id}`, {
+    const res = await safeApiFetch(`${API_BASE_URL}/goals/${encodeURIComponent(id)}`, {
       method: "DELETE",
       headers: { ...getAuthHeader() },
     });
@@ -288,7 +314,7 @@ export const api = {
 
   // Parental Control (Controle Parental)
   async getChildren(): Promise<ChildAccountSummary[]> {
-    const res = await fetch(`${API_BASE_URL}/parental/children`, {
+    const res = await safeApiFetch(`${API_BASE_URL}/parental/children`, {
       headers: { ...getAuthHeader() },
     });
     if (!res.ok) throw new Error("Erro ao carregar contas de dependentes");
@@ -296,7 +322,7 @@ export const api = {
   },
 
   async createChildAccount(payload: CreateChildPayload): Promise<{ child: ChildAccountSummary; message: string }> {
-    const res = await fetch(`${API_BASE_URL}/parental/children`, {
+    const res = await safeApiFetch(`${API_BASE_URL}/parental/children`, {
       method: "POST",
       headers: { "Content-Type": "application/json", ...getAuthHeader() },
       body: JSON.stringify(payload),
@@ -307,7 +333,7 @@ export const api = {
   },
 
   async getChildOverview(childId: string): Promise<ChildOverview> {
-    const res = await fetch(`${API_BASE_URL}/parental/children/${childId}/overview`, {
+    const res = await safeApiFetch(`${API_BASE_URL}/parental/children/${encodeURIComponent(childId)}/overview`, {
       headers: { ...getAuthHeader() },
     });
     if (!res.ok) throw new Error("Erro ao carregar gastos da criança");
@@ -318,7 +344,7 @@ export const api = {
     childId: string,
     payload: { name?: string; spendingLimit?: number | null }
   ): Promise<ChildAccountSummary> {
-    const res = await fetch(`${API_BASE_URL}/parental/children/${childId}`, {
+    const res = await safeApiFetch(`${API_BASE_URL}/parental/children/${encodeURIComponent(childId)}`, {
       method: "PUT",
       headers: { "Content-Type": "application/json", ...getAuthHeader() },
       body: JSON.stringify(payload),
@@ -329,7 +355,7 @@ export const api = {
   },
 
   async deleteChildAccount(childId: string): Promise<void> {
-    const res = await fetch(`${API_BASE_URL}/parental/children/${childId}`, {
+    const res = await safeApiFetch(`${API_BASE_URL}/parental/children/${encodeURIComponent(childId)}`, {
       method: "DELETE",
       headers: { ...getAuthHeader() },
     });

@@ -2,6 +2,11 @@ import { useState, useEffect, useCallback, useRef } from "react";
 import { Transaction, Account, Budget, Category, Goal, defaultCategories } from "@/lib/mock-data";
 import { api } from "@/lib/api";
 import { useAuth } from "@/contexts/AuthContext";
+import {
+  getMemoryFinanceSnapshot,
+  purgeSensitiveLocalStorage,
+  updateMemoryFinanceSnapshot,
+} from "@/lib/session";
 
 export function useFinanceData() {
   const { user, isAuthenticated } = useAuth();
@@ -14,25 +19,14 @@ export function useFinanceData() {
   const [isLoading, setIsLoading] = useState(false);
   const previousUserIdRef = useRef<string | null>(null);
 
-  // Chaves de armazenamento isoladas por ID de usuário
-  const getStorageKey = useCallback(
-    (entity: string) => (user ? `ledger_${entity}_${user.id}` : `ledger_${entity}_guest`),
-    [user]
-  );
+  const userScopeId = user ? user.id : "guest";
 
-  // Limpa chaves legadas e antigas do localStorage
+  // Limpa quaisquer dados financeiros sensíveis legados que estivessem persistidos no localStorage
   useEffect(() => {
-    try {
-      localStorage.removeItem("ledger_transactions");
-      localStorage.removeItem("ledger_accounts");
-      localStorage.removeItem("ledger_budgets");
-      localStorage.removeItem("ledger_categories");
-    } catch {
-      // Ignora erro se localStorage inacessível
-    }
+    purgeSensitiveLocalStorage();
   }, []);
 
-  // Carrega os dados reais do usuário a partir do backend SQLite
+  // Carrega os dados reais do usuário a partir do backend (mantendo fallback apenas em memória volátil)
   const loadUserData = useCallback(async () => {
     if (!isAuthenticated || !user) {
       setTransactions([]);
@@ -53,50 +47,48 @@ export function useFinanceData() {
         api.getGoals ? api.getGoals().catch(() => null) : Promise.resolve(null),
       ]);
 
+      const snapshot = getMemoryFinanceSnapshot(user.id);
+
       if (txs !== null) {
         setTransactions(txs);
-        localStorage.setItem(getStorageKey("transactions"), JSON.stringify(txs));
+        updateMemoryFinanceSnapshot(user.id, { transactions: txs });
       } else {
-        const cached = localStorage.getItem(getStorageKey("transactions"));
-        setTransactions(cached ? JSON.parse(cached) : []);
+        setTransactions(snapshot.transactions ?? []);
       }
 
       if (accs !== null) {
         setAccounts(accs);
-        localStorage.setItem(getStorageKey("accounts"), JSON.stringify(accs));
+        updateMemoryFinanceSnapshot(user.id, { accounts: accs });
       } else {
-        const cached = localStorage.getItem(getStorageKey("accounts"));
-        setAccounts(cached ? JSON.parse(cached) : []);
+        setAccounts(snapshot.accounts ?? []);
       }
 
       if (bdgs !== null) {
         setBudgets(bdgs);
-        localStorage.setItem(getStorageKey("budgets"), JSON.stringify(bdgs));
+        updateMemoryFinanceSnapshot(user.id, { budgets: bdgs });
       } else {
-        const cached = localStorage.getItem(getStorageKey("budgets"));
-        setBudgets(cached ? JSON.parse(cached) : []);
+        setBudgets(snapshot.budgets ?? []);
       }
+
       if (cats !== null) {
         setCategories(cats);
-        localStorage.setItem(getStorageKey("categories"), JSON.stringify(cats));
+        updateMemoryFinanceSnapshot(user.id, { categories: cats });
       } else {
-        const cached = localStorage.getItem(getStorageKey("categories"));
-        setCategories(cached ? JSON.parse(cached) : defaultCategories);
+        setCategories(snapshot.categories ?? defaultCategories);
       }
 
       if (gls !== null) {
         setGoals(gls);
-        localStorage.setItem(getStorageKey("goals"), JSON.stringify(gls));
+        updateMemoryFinanceSnapshot(user.id, { goals: gls });
       } else {
-        const cached = localStorage.getItem(getStorageKey("goals"));
-        setGoals(cached ? JSON.parse(cached) : []);
+        setGoals(snapshot.goals ?? []);
       }
     } catch (error) {
       console.error("Erro ao sincronizar finanças com backend:", error);
     } finally {
       setIsLoading(false);
     }
-  }, [isAuthenticated, user, getStorageKey]);
+  }, [isAuthenticated, user]);
 
   // Recarrega sempre que o usuário autenticado mudar
   useEffect(() => {
@@ -294,7 +286,7 @@ export function useFinanceData() {
       const optimisticGoal: Goal = { ...goal, id: tempId };
       setGoals((prev) => {
         const next = [...prev, optimisticGoal];
-        localStorage.setItem(getStorageKey("goals"), JSON.stringify(next));
+        updateMemoryFinanceSnapshot(userScopeId, { goals: next });
         return next;
       });
 
@@ -302,21 +294,21 @@ export function useFinanceData() {
         const created = await api.createGoal(goal);
         setGoals((prev) => {
           const next = prev.map((g) => (g.id === tempId ? created : g));
-          localStorage.setItem(getStorageKey("goals"), JSON.stringify(next));
+          updateMemoryFinanceSnapshot(userScopeId, { goals: next });
           return next;
         });
       } catch (err) {
         console.error("Falha ao criar meta financeira na API:", err);
       }
     },
-    [getStorageKey]
+    [userScopeId]
   );
 
   const updateGoal = useCallback(
     async (id: string, data: Partial<Goal>) => {
       setGoals((prev) => {
         const next = prev.map((g) => (g.id === id ? { ...g, ...data } : g));
-        localStorage.setItem(getStorageKey("goals"), JSON.stringify(next));
+        updateMemoryFinanceSnapshot(userScopeId, { goals: next });
         return next;
       });
       try {
@@ -325,14 +317,14 @@ export function useFinanceData() {
         console.error("Falha ao atualizar meta financeira na API:", err);
       }
     },
-    [getStorageKey]
+    [userScopeId]
   );
 
   const deleteGoal = useCallback(
     async (id: string) => {
       setGoals((prev) => {
         const next = prev.filter((g) => g.id !== id);
-        localStorage.setItem(getStorageKey("goals"), JSON.stringify(next));
+        updateMemoryFinanceSnapshot(userScopeId, { goals: next });
         return next;
       });
       try {
@@ -341,7 +333,7 @@ export function useFinanceData() {
         console.error("Falha ao excluir meta financeira na API:", err);
       }
     },
-    [getStorageKey]
+    [userScopeId]
   );
 
   // Filtro por mês

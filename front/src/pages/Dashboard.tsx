@@ -29,10 +29,22 @@ import {
 } from "recharts";
 import { Badge } from "@/components/ui/badge";
 import { api, ChildAccountSummary } from "@/lib/api";
+import { useAuth } from "@/contexts/AuthContext";
+import { consumePendingChildView } from "@/lib/session";
+import { sanitizeCurrentBrowserUrl } from "@/lib/url-security";
 import { getLocalChildren } from "@/components/ParentalControlSection";
 import { ChildDashboardView } from "@/components/ChildDashboardView";
 
+function useSafeAuth() {
+  try {
+    return useAuth();
+  } catch {
+    return null;
+  }
+}
+
 export default function Dashboard() {
+  const auth = useSafeAuth();
   const {
     transactions,
     allTransactions,
@@ -47,27 +59,28 @@ export default function Dashboard() {
 
   const [childrenList, setChildrenList] = useState<ChildAccountSummary[]>([]);
   const [selectedChildId, setSelectedChildId] = useState<string | null>(() => {
+    const pendingId = consumePendingChildView();
+    if (pendingId) return pendingId;
+
     if (typeof window !== "undefined") {
-      return new URLSearchParams(window.location.search).get("childId");
+      sanitizeCurrentBrowserUrl();
+      const params = new URLSearchParams(window.location.search);
+      const legacyChildId = params.get("childId");
+      if (legacyChildId) {
+        params.delete("childId");
+        const nextQuery = params.toString();
+        const cleanUrl = `${window.location.pathname}${nextQuery ? `?${nextQuery}` : ""}${window.location.hash}`;
+        window.history.replaceState(window.history.state, "", cleanUrl);
+        return legacyChildId;
+      }
     }
     return null;
   });
 
   useEffect(() => {
     let active = true;
-    let currentUserId = "demo-user-1";
-    let currentUserRole = "ADULT";
-
-    try {
-      const savedUser = localStorage.getItem("ledger_auth_user");
-      if (savedUser) {
-        const parsed = JSON.parse(savedUser);
-        if (parsed?.id) currentUserId = parsed.id;
-        if (parsed?.role) currentUserRole = parsed.role;
-      }
-    } catch {
-      // ignore
-    }
+    const currentUserId = auth?.user?.id || "demo-user-1";
+    const currentUserRole = auth?.user?.role || "ADULT";
 
     if (currentUserRole === "CHILD") {
       return;
@@ -89,7 +102,7 @@ export default function Dashboard() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [auth?.user?.id, auth?.user?.role]);
 
   const selectedChild = childrenList.find((c) => c.id === selectedChildId) || null;
 

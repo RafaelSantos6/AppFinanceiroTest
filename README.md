@@ -126,35 +126,25 @@ O projeto foi desenhado e revisado aplicando práticas de defesa em profundidade
 - **Risco**: Injeção de scripts maliciosos (`<script>...</script>`, `onerror=...`) em campos como descrição de transação, nome de meta ou categoria, visando executar código JavaScript no navegador da vítima.
 - **Como foi mitigado e aplicado no código**:
   1. **Escape Automático no React (JSX)**: No frontend (`front/src/pages/` e `front/src/components/`), todos os dados vindos da API (descrições, nomes de contas, categorias e metas) são renderizados via expressões JSX (`{tx.description}`, `{goal.name}`), que o React escapa automaticamente no DOM (convertendo `<`, `>`, `&`, `"` e `'` em entidades seguras). Não há uso de `dangerouslySetInnerHTML` com dados de usuários.
-  2. **Headers HTTP Anti-XSS no Backend e na Vercel**:
-     - Em [`back/src/server.ts`](./back/src/server.ts) e [`vercel.json`](./vercel.json), são enviados os cabeçalhos:
-       - `Content-Security-Policy: default-src 'self'; frame-ancestors 'none'`
+  2. **Headers HTTP Anti-XSS e Anti-Clickjacking no Frontend, Backend e na Vercel**:
+     - Em [`front/vite.config.ts`](./front/vite.config.ts), [`front/src/lib/security-headers.ts`](./front/src/lib/security-headers.ts), [`back/src/server.ts`](./back/src/server.ts) e [`vercel.json`](./vercel.json), são enviados os cabeçalhos:
+       - `Content-Security-Policy` estrita (`default-src 'self'; script-src 'self'; object-src 'none'; frame-ancestors 'none'`, entre outras diretivas explícitas)
        - `X-Content-Type-Options: nosniff` (impede que o navegador execute arquivos de texto/JSON como HTML/JS via MIME-sniffing)
        - `X-XSS-Protection: 1; mode=block`
-       - `X-Frame-Options: DENY` (previne Clickjacking em iframes)
+       - `X-Frame-Options: DENY` e `frame-ancestors 'none'` (previnem Clickjacking por incorporação em iframes)
   3. **Higienização e Tipagem na Entrada**: Strings são higienizadas com `.trim()` e restritas a valores esperados (`z.enum(["income", "expense"])`, `z.enum(["bank", "cash", "credit", "savings"])`) nos schemas Zod do backend.
 
 ---
 
 ### 5. Cross-Site Request Forgery — CSRF
 
-- **Risco**: Induzir o navegador autenticado do usuário, a partir de um site terceiro malicioso, a disparar requisições de transferência/criação/exclusão aproveitando o envio automático de cookies de sessão.
+- **Risco**: Induzir o navegador autenticado do usuário, a partir de um site terceiro malicioso, a disparar requisições de transferência/criação/exclusão.
 - **Como foi mitigado e aplicado no código**:
-  1. **Autenticação Stateless via Header `Authorization: Bearer <token>` (Sem Cookies Automáticos)**:
-     - A API **não utiliza cookies de sessão** (que seriam anexados automaticamente pelo navegador em requisições cross-site).
-     - Em [`front/src/lib/api.ts`](./front/src/lib/api.ts), o token JWT é anexado explicitamente via JavaScript no cabeçalho customizado `Authorization: Bearer ${token}`:
-       ```ts
-       function getAuthHeader(): Record<string, string> {
-         const token = localStorage.getItem("ledger_auth_token");
-         if (token && !token.startsWith("demo-") && !token.startsWith("mock-")) {
-           return { Authorization: `Bearer ${token}` };
-         }
-         return {};
-       }
-       ```
-     - Um site externo malicioso não consegue ler o token de outro domínio (devido à *Same-Origin Policy*) nem definir cabeçalhos `Authorization` customizados sem passar pela verificação de preflight CORS.
-  2. **Content-Type Estrito (`application/json`) e CORS Configurado**:
-     - Todas as rotas de mutação (`POST`, `PUT`, `DELETE`) exigem `Content-Type: application/json`, forçando o navegador a realizar uma requisição *preflight* (`OPTIONS`) validada pelo middleware `cors` em [`back/src/server.ts`](./back/src/server.ts) (`allowedHeaders: ["Content-Type", "Authorization"]` e `origin` configurável via `CORS_ORIGIN`).
+  1. **Cookie `HttpOnly` com `SameSite` + Token em Memória Volátil (`Authorization: Bearer`)**:
+     - Nenhum token JWT ou dado sensível é salvo em `localStorage`.
+     - Em [`front/src/lib/session.ts`](./front/src/lib/session.ts) e [`front/src/lib/api.ts`](./front/src/lib/api.ts), o token permanece exclusivamente em memória RAM na aba ativa e o backend emite um cookie `HttpOnly` (`SameSite=Lax` em dev / `Secure` em produção).
+  2. **Content-Type Estrito (`application/json`) e Whitelist de Origens no CORS**:
+     - Todas as rotas de mutação exigem `Content-Type` controlado e passam pela verificação de origem permitida no middleware `cors` em [`back/src/server.ts`](./back/src/server.ts) (`CORS_ORIGIN`).
 
 ---
 
@@ -186,16 +176,15 @@ O projeto foi desenhado e revisado aplicando práticas de defesa em profundidade
 
 ---
 
-### 7. Session Hijacking (Sequestro de Sessão)
+### 7. Gerenciamento Seguro de Sessão e Remoção de Tokens em URLs
 
-- **Risco**: Interceptação, falsificação ou adulteração de credenciais de sessão para personificar um usuário legítimo.
+- **Risco**: Exposição de tokens JWT e dados financeiros sensíveis em `localStorage` (acessível via scripts) ou vazamento de credenciais/tokens em parâmetros de URL (histórico do navegador, cabeçalhos `Referer` e logs de servidor).
 - **Como foi mitigado e aplicado no código**:
-  1. **Assinatura Criptográfica HMAC-SHA256 e Expiração de Token (JWT)**:
-     - Os tokens de sessão são assinados com `jwt.sign({ userId: user.id }, JWT_SECRET, { expiresIn: "7d" })` em [`back/src/controllers/auth.controller.ts`](./back/src/controllers/auth.controller.ts). Qualquer alteração no payload do token invalida a assinatura na verificação `jwt.verify(token, JWT_SECRET)` em [`back/src/middlewares/auth.ts`](./back/src/middlewares/auth.ts).
-  2. **Validação Rigorosa do Formato `Bearer` no Middleware**:
-     - O [`authMiddleware`](./back/src/middlewares/auth.ts) verifica a presença do header `Authorization`, exige exatamente o esquema `Bearer <token>` e rejeita tokens expirados ou malformados com HTTP `401 Unauthorized`.
-  3. **Limpeza Automática de Sessão Corrompida e Logout Seguro**:
-     - Em [`front/src/contexts/AuthContext.tsx`](./front/src/contexts/AuthContext.tsx), caso os dados de sessão estejam inválidos ou o usuário execute `logout()`, tanto o estado em memória quanto as chaves `ledger_auth_token` e `ledger_auth_user` são imediatamente removidos.
+  1. **Sessão em Memória Volátil + Cookie `HttpOnly` (Sem `localStorage`)**:
+     - Os tokens JWT são assinados com expiração de 24h (`jwt.sign(..., { expiresIn: "24h" })`) e enviados em cookie `HttpOnly` em [`back/src/controllers/auth.controller.ts`](./back/src/controllers/auth.controller.ts), mantendo cópia apenas em memória volátil (`RAM`) em [`front/src/lib/session.ts`](./front/src/lib/session.ts). Chaves legadas no `localStorage` são automaticamente removidas na inicialização e no `logout()` (`POST /api/auth/logout`).
+  2. **Sanitização e Bloqueio Estrito de Credenciais/Tokens em URLs**:
+     - No frontend ([`front/src/lib/url-security.ts`](./front/src/lib/url-security.ts)), qualquer parâmetro sensível (`token`, `access_token`, `jwt`, `password`, `senha`, `secret`, etc.) presente na query string ou no hash é removido imediatamente via `window.history.replaceState`, e requisições de saída com credenciais na URL são bloqueadas por `assertSafeRequestUrl`.
+     - No backend ([`back/src/middlewares/auth.ts`](./back/src/middlewares/auth.ts)), o middleware `rejectSensitiveUrlParamsMiddleware` rejeita com `400 Bad Request` qualquer requisição que tente trafegar tokens ou senhas na URL.
 
 ---
 

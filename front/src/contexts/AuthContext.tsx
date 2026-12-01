@@ -1,4 +1,12 @@
 import { createContext, useContext, useState, useEffect, ReactNode } from "react";
+import {
+  clearAllSessionData,
+  getSessionToken,
+  purgeSensitiveLocalStorage,
+  readEphemeralSessionMeta,
+  saveEphemeralSessionMeta,
+  setSessionToken,
+} from "@/lib/session";
 
 export interface User {
   id: string;
@@ -12,7 +20,7 @@ export interface User {
 
 interface AuthResponse {
   user: User;
-  token: string;
+  token?: string;
 }
 
 interface AuthContextType {
@@ -28,9 +36,9 @@ interface AuthContextType {
 
 const AuthContext = createContext<AuthContextType | null>(null);
 
-const STORAGE_KEY_TOKEN = "ledger_auth_token";
-const STORAGE_KEY_USER = "ledger_auth_user";
-const rawUrl = import.meta.env.VITE_API_URL || (import.meta.env.DEV ? "http://localhost:3333" : "https://appfinanceiro-api.onrender.com");
+const rawUrl =
+  import.meta.env.VITE_API_URL ||
+  (import.meta.env.DEV ? "http://localhost:3333" : "https://appfinanceiro-api.onrender.com");
 const API_URL = rawUrl.endsWith("/api") ? rawUrl : `${rawUrl}/api`;
 
 export function AuthProvider({ children }: { children: ReactNode }) {
@@ -39,38 +47,102 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [isLoading, setIsLoading] = useState(true);
 
   useEffect(() => {
-    // Restaura autenticação salva no localStorage
-    try {
-      const savedToken = localStorage.getItem(STORAGE_KEY_TOKEN);
-      const savedUser = localStorage.getItem(STORAGE_KEY_USER);
+    let active = true;
 
-      if (savedToken && savedUser) {
-        const parsedUser = JSON.parse(savedUser);
-        setToken(savedToken);
-        setUser(parsedUser);
+    // Remove imediatamente qualquer dado sensível legado que tenha sido salvo no localStorage
+    purgeSensitiveLocalStorage();
+
+    async function restoreSession() {
+      const meta = readEphemeralSessionMeta();
+      if (!meta) {
+        if (active) setIsLoading(false);
+        return;
       }
-    } catch (e) {
-      console.error("Falha ao restaurar sessão de login:", e);
-      localStorage.removeItem(STORAGE_KEY_TOKEN);
-      localStorage.removeItem(STORAGE_KEY_USER);
-    } finally {
-      setIsLoading(false);
+
+      if (meta.mode === "demo" || meta.mode === "offline") {
+        const restoredToken =
+          meta.mode === "demo" ? "demo-jwt-token-bolsocerto" : `mock-jwt-token-${Date.now()}`;
+        const restoredUser: User = {
+          id: meta.user?.id || "demo-user-1",
+          name: meta.user?.name || "Usuário Demo",
+          email: meta.mode === "demo" ? "rafael@exemplo.com" : "offline@local.invalid",
+          role: meta.user?.role,
+        };
+        if (active) {
+          setSessionToken(restoredToken);
+          setToken(restoredToken);
+          setUser(restoredUser);
+          setIsLoading(false);
+        }
+        return;
+      }
+
+      // Modo API: restaura os dados da sessão via cookie HttpOnly no endpoint /auth/me
+      try {
+        const inMemoryToken = getSessionToken();
+        const response = await fetch(`${API_URL}/auth/me`, {
+          method: "GET",
+          credentials: "include",
+          headers: inMemoryToken ? { Authorization: `Bearer ${inMemoryToken}` } : {},
+        });
+
+        if (!response.ok) {
+          throw new Error("Sessão expirada");
+        }
+
+        const data = (await response.json()) as { user?: User };
+        if (active && data.user) {
+          setUser(data.user);
+        } else if (active) {
+          clearAllSessionData();
+          setUser(null);
+          setToken(null);
+        }
+      } catch {
+        if (active) {
+          clearAllSessionData();
+          setUser(null);
+          setToken(null);
+        }
+      } finally {
+        if (active) {
+          setIsLoading(false);
+        }
+      }
     }
+
+    restoreSession();
+
+    return () => {
+      active = false;
+    };
   }, []);
 
-  const saveAuthSession = (authData: AuthResponse) => {
-    setToken(authData.token);
+  const applyAuthenticatedSession = (
+    authData: AuthResponse,
+    mode: "api" | "demo" | "offline"
+  ) => {
+    purgeSensitiveLocalStorage();
+    const nextToken = authData.token ?? null;
+    setSessionToken(nextToken);
+    setToken(nextToken);
     setUser(authData.user);
-    localStorage.setItem(STORAGE_KEY_TOKEN, authData.token);
-    localStorage.setItem(STORAGE_KEY_USER, JSON.stringify(authData.user));
+    saveEphemeralSessionMeta({
+      mode,
+      user: {
+        id: authData.user.id,
+        name: authData.user.name,
+        role: authData.user.role,
+      },
+    });
   };
 
   const login = async (email: string, password: string) => {
     setIsLoading(true);
     try {
-      // Tenta conectar à API do backend
       const response = await fetch(`${API_URL}/auth/login`, {
         method: "POST",
+        credentials: "include",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ email, password }),
       });
@@ -81,10 +153,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
 
       const data: AuthResponse = await response.json();
-      saveAuthSession(data);
+      applyAuthenticatedSession(data, "api");
     } catch (err: unknown) {
-      // Fallback amigável caso o backend ainda não esteja em execução:
-      // se o erro for de conexão de rede, permite login com simulação para desenvolvimento
       const message = err instanceof Error ? err.message : "Erro no login";
       const isNetworkError =
         message.includes("Failed to fetch") ||
@@ -92,17 +162,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         message.includes("Load failed");
 
       if (isNetworkError) {
-        console.warn("Backend offline. Utilizando autenticação simulada para testes locais.");
+        console.warn("Backend offline. Utilizando autenticação simulada em memória para testes locais.");
         const mockUser: User = {
           id: "demo-user-1",
           name: email.split("@")[0] || "Usuário",
-          email: email,
+          email,
         };
-        const mockData: AuthResponse = {
-          user: mockUser,
-          token: "mock-jwt-token-" + Date.now(),
-        };
-        saveAuthSession(mockData);
+        applyAuthenticatedSession(
+          {
+            user: mockUser,
+            token: "mock-jwt-token-" + Date.now(),
+          },
+          "offline"
+        );
         return;
       }
 
@@ -117,6 +189,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     try {
       const response = await fetch(`${API_URL}/auth/register`, {
         method: "POST",
+        credentials: "include",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ name, email, password }),
       });
@@ -127,7 +200,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
 
       const data: AuthResponse = await response.json();
-      saveAuthSession(data);
+      applyAuthenticatedSession(data, "api");
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : "Erro no cadastro";
       const isNetworkError =
@@ -136,17 +209,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         message.includes("Load failed");
 
       if (isNetworkError) {
-        console.warn("Backend offline. Criando conta no armazenamento local.");
+        console.warn("Backend offline. Criando sessão temporária em memória.");
         const mockUser: User = {
           id: crypto.randomUUID(),
           name,
           email,
         };
-        const mockData: AuthResponse = {
-          user: mockUser,
-          token: "mock-jwt-token-" + Date.now(),
-        };
-        saveAuthSession(mockData);
+        applyAuthenticatedSession(
+          {
+            user: mockUser,
+            token: "mock-jwt-token-" + Date.now(),
+          },
+          "offline"
+        );
         return;
       }
 
@@ -162,17 +237,29 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       name: "Rafael Ricetti",
       email: "rafael@exemplo.com",
     };
-    saveAuthSession({
-      user: demoUser,
-      token: "demo-jwt-token-bolsocerto",
-    });
+    applyAuthenticatedSession(
+      {
+        user: demoUser,
+        token: "demo-jwt-token-bolsocerto",
+      },
+      "demo"
+    );
   };
 
   const logout = () => {
     setUser(null);
     setToken(null);
-    localStorage.removeItem(STORAGE_KEY_TOKEN);
-    localStorage.removeItem(STORAGE_KEY_USER);
+    clearAllSessionData();
+    if (typeof fetch === "function") {
+      Promise.resolve(
+        fetch(`${API_URL}/auth/logout`, {
+          method: "POST",
+          credentials: "include",
+        })
+      ).catch(() => {
+        // Ignora erro caso backend esteja offline no momento do logout
+      });
+    }
   };
 
   return (
@@ -191,6 +278,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       {children}
     </AuthContext.Provider>
   );
+}
+
+export function useOptionalAuth() {
+  return useContext(AuthContext);
 }
 
 export function useAuth() {

@@ -9,20 +9,21 @@ import { Badge } from "@/components/ui/badge";
 import { toast } from "sonner";
 import { ShieldCheck, UserPlus, Trash2, Wallet, TrendingDown, Eye } from "lucide-react";
 import { useNavigate } from "react-router-dom";
-
-const LOCAL_CHILDREN_KEY = "ledger_parental_children";
+import {
+  getMemoryChildren,
+  purgeSensitiveLocalStorage,
+  setMemoryChildren,
+  setPendingChildView,
+} from "@/lib/session";
 
 export function getLocalChildren(parentId: string): ChildAccountSummary[] {
-  try {
-    const raw = localStorage.getItem(`${LOCAL_CHILDREN_KEY}_${parentId}`);
-    return raw ? JSON.parse(raw) : [];
-  } catch {
-    return [];
-  }
+  purgeSensitiveLocalStorage();
+  return getMemoryChildren(parentId);
 }
 
 export function saveLocalChildren(parentId: string, list: ChildAccountSummary[]) {
-  localStorage.setItem(`${LOCAL_CHILDREN_KEY}_${parentId}`, JSON.stringify(list));
+  purgeSensitiveLocalStorage();
+  setMemoryChildren(parentId, list);
 }
 
 export function ParentalControlSection() {
@@ -339,7 +340,10 @@ export function ParentalControlSection() {
                 variant="outline"
                 size="sm"
                 className="w-full flex items-center justify-center gap-2 text-xs"
-                onClick={() => navigate(`/?childId=${child.id}`)}
+                onClick={() => {
+                  setPendingChildView(child.id);
+                  navigate("/");
+                }}
               >
                 <Eye className="w-3.5 h-3.5" />
                 Ver Gastos no Painel
