@@ -33,9 +33,10 @@ app.use((_req, res, next) => {
 
 const allowedOrigins = process.env.CORS_ORIGIN
   ? process.env.CORS_ORIGIN.split(",")
-      .map((o) => o.trim())
+      .map((o) => o.trim().replace(/\/+$/, ""))
       .filter(Boolean)
   : [
+      "https://app-financeiro-ricetti.vercel.app",
       "http://localhost:8080",
       "http://127.0.0.1:8080",
       "http://localhost:5173",
@@ -46,11 +47,12 @@ const allowedOrigins = process.env.CORS_ORIGIN
 app.use(
   cors({
     origin: (origin, callback) => {
-      if (!origin || allowedOrigins.includes("*") || allowedOrigins.includes(origin)) {
+      const normalizedOrigin = origin?.replace(/\/+$/, "");
+      if (!normalizedOrigin || allowedOrigins.includes("*") || allowedOrigins.includes(normalizedOrigin)) {
         callback(null, true);
         return;
       }
-      callback(new Error("Origem não permitida pelo CORS."));
+      callback(null, false);
     },
     credentials: true,
     methods: ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
